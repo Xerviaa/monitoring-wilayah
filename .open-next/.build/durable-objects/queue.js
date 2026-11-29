@@ -271,7 +271,7 @@ var DOQueueHandler = class extends DurableObject {
         method: "HEAD",
         headers: {
           // This is defined during build
-          "x-prerender-revalidate": "f6989baafcb05ae6240373a5c9620778",
+          "x-prerender-revalidate": "89c77d13c43e80986060108a589cb6a8",
           "x-isr": "1"
         },
         signal: AbortSignal.timeout(this.revalidationTimeout)
@@ -295,7 +295,7 @@ var DOQueueHandler = class extends DurableObject {
           // We cannot use the deduplication id because it's not unique per route - every time a route is revalidated, the deduplication id is different.
           routeKey,
           revalidationStartSeconds,
-          "yp-5ak-CDjUg6w_5Do-cc"
+          "PyCBE-S4qRsJDN-mGkKU8"
         );
       }
       this.removeFromFailedState(msg.MessageDeduplicationId);
@@ -351,7 +351,7 @@ var DOQueueHandler = class extends DurableObject {
     }
     this.routeInFailedState.set(msg.MessageDeduplicationId, updatedFailedState);
     if (!this.disableSQLite) {
-      this.sql.exec("INSERT OR REPLACE INTO failed_state (id, data, buildId) VALUES (?, ?, ?)", msg.MessageDeduplicationId, JSON.stringify(updatedFailedState), "yp-5ak-CDjUg6w_5Do-cc");
+      this.sql.exec("INSERT OR REPLACE INTO failed_state (id, data, buildId) VALUES (?, ?, ?)", msg.MessageDeduplicationId, JSON.stringify(updatedFailedState), "PyCBE-S4qRsJDN-mGkKU8");
     }
     await this.addAlarm();
   }
@@ -405,8 +405,8 @@ var DOQueueHandler = class extends DurableObject {
       return;
     this.sql.exec("CREATE TABLE IF NOT EXISTS failed_state (id TEXT PRIMARY KEY, data TEXT, buildId TEXT)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS sync (id TEXT PRIMARY KEY, lastSuccess INTEGER, buildId TEXT)");
-    this.sql.exec("DELETE FROM failed_state WHERE buildId != ?", "yp-5ak-CDjUg6w_5Do-cc");
-    this.sql.exec("DELETE FROM sync WHERE buildId != ?", "yp-5ak-CDjUg6w_5Do-cc");
+    this.sql.exec("DELETE FROM failed_state WHERE buildId != ?", "PyCBE-S4qRsJDN-mGkKU8");
+    this.sql.exec("DELETE FROM sync WHERE buildId != ?", "PyCBE-S4qRsJDN-mGkKU8");
     const failedStateCursor = this.sql.exec("SELECT * FROM failed_state");
     for (const row of failedStateCursor) {
       this.routeInFailedState.set(row.id, JSON.parse(row.data));
