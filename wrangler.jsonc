@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "monitoring-wilayah-bali",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "NEXT_PUBLIC_ADMIN_PIN": "0987654",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_TjJigkXvGQGnofKe80HaYw_M-FqfcsJ",
+    "NEXT_PUBLIC_SUPABASE_URL": "https://psnyvnzbmkltlzyhryzz.supabase.co"
+  },
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
+  }
+}
