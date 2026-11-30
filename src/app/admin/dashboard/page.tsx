@@ -8,12 +8,11 @@ import { supabase, type BaliRegencyRow } from '@/lib/supabase';
 import '@/app/dashboard.css';
 
 const DASHBOARD_CONFIG = {
-  appTitle: 'Sebaran kapal ber-SCPIB',
+  appTitle: 'Sebaran Sertifikasi',
   provinceLabel: 'Provinsi Bali',
-  unitLabel: 'kapal',
   pointLegendLabel: 'Titik lokasi / pelabuhan',
   lowLabel: 'sedikit',
-  highLabel: '250+ kapal',
+  highLabel: 'banyak data',
 };
 
 const BALI_REGENCIES = [
@@ -28,11 +27,38 @@ const BALI_REGENCIES = [
   'Kota Denpasar',
 ];
 
+const JENIS_SERTIFIKASI_OPTIONS = [
+  'CBIB',
+  'CPIB',
+  'CPPIB',
+  'CPOIB',
+  'CDOIB',
+  'CPIB Kapal',
+  'HACCP',
+  'SKP',
+  'SPDI',
+];
+
+const BULAN_OPTIONS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
 const ADMIN_STORAGE_KEY = 'bali_scpb_admin_session';
 const ADMIN_WELCOME_KEY = 'bali_scpb_admin_welcome';
 
-const SVG_WIDTH = 660;
-const SVG_HEIGHT = 320;
+const SVG_WIDTH = 960;
+const SVG_HEIGHT = 360;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
 const ZOOM_STEP = 0.5;
@@ -47,6 +73,14 @@ interface GeoCollectionData {
   type: 'FeatureCollection';
   features?: GeoFeatureItem[];
 }
+
+type WilayahRecord = BaliRegencyRow & {
+  certification_type?: string | null;
+  commodity_scope?: string | null;
+  certification_grade?: string | null;
+  certification_month?: string | null;
+  certification_year?: number | string | null;
+};
 
 function getRegionKey(name: string): string {
   const lower = name.toLowerCase();
@@ -86,9 +120,9 @@ function extractFeatureLabel(props?: Record<string, unknown>): string {
 }
 
 function getOceanBlueShade(count: number): string {
-  if (count >= 80) return '#0369a1';
-  if (count >= 40) return '#0284c7';
-  if (count >= 15) return '#0ea5e9';
+  if (count >= 12) return '#0369a1';
+  if (count >= 7) return '#0284c7';
+  if (count >= 4) return '#0ea5e9';
   if (count > 0) return '#38bdf8';
   return '#24334a';
 }
@@ -109,7 +143,7 @@ function isValidBaliCoords(
   return lat >= -9.2 && lat <= -7.8 && lon >= 114.0 && lon <= 116.0;
 }
 
-function buildGoogleMapsUrl(row: BaliRegencyRow): string | null {
+function buildGoogleMapsUrl(row: WilayahRecord): string | null {
   if (isValidBaliCoords(row.latitude, row.longitude)) {
     return `https://www.google.com/maps/search/?api=1&query=${row.latitude},${row.longitude}`;
   }
@@ -122,10 +156,40 @@ function buildGoogleMapsUrl(row: BaliRegencyRow): string | null {
   )}`;
 }
 
+function getCertificationType(row: WilayahRecord): string {
+  return String(row.certification_type || '').trim();
+}
+
+function getCommodityScope(row: WilayahRecord): string {
+  return String(row.commodity_scope || '').trim();
+}
+
+function getCertificationGrade(row: WilayahRecord): string {
+  return String(row.certification_grade || '').trim();
+}
+
+function getCertificationMonth(row: WilayahRecord): string {
+  return String(row.certification_month || '').trim();
+}
+
+function getCertificationYear(row: WilayahRecord): string {
+  if (row.certification_year === null || row.certification_year === undefined) {
+    return '';
+  }
+  return String(row.certification_year).trim();
+}
+
+function getCertificationPeriod(row: WilayahRecord): string {
+  const bulan = getCertificationMonth(row);
+  const tahun = getCertificationYear(row);
+  if (bulan && tahun) return `${bulan} ${tahun}`;
+  return bulan || tahun || '-';
+}
+
 export default function AdminDashboardPage() {
   const router = useRouter();
 
-  const [rows, setRows] = useState<BaliRegencyRow[]>([]);
+  const [rows, setRows] = useState<WilayahRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -136,10 +200,16 @@ export default function AdminDashboardPage() {
   const [welcomeModalOpen, setWelcomeModalOpen] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [hoveredRow, setHoveredRow] = useState<BaliRegencyRow | null>(null);
+  const [hoveredRow, setHoveredRow] = useState<WilayahRecord | null>(null);
+
+  // Filter utama kartu peta & sebaran sertifikasi
+  const [filterYear, setFilterYear] = useState<string>('all');
+  const [customYearInput, setCustomYearInput] = useState<string>('');
+  const [filterMonth, setFilterMonth] = useState<string>('all');
+  const [filterCertType, setFilterCertType] = useState<string>('all');
+  const [filterRegencyKey, setFilterRegencyKey] = useState<string>('all');
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterRegencyKey, setFilterRegencyKey] = useState<string>('all');
   const [expandedRegionKey, setExpandedRegionKey] = useState<string | null>(null);
   const [pageSizePerGroup, setPageSizePerGroup] = useState<number>(5);
 
@@ -152,13 +222,17 @@ export default function AdminDashboardPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [regencyName, setRegencyName] = useState('');
-  const [vesselCount, setVesselCount] = useState('0');
+  const [certificationType, setCertificationType] = useState('');
+  const [commodityScope, setCommodityScope] = useState('');
+  const [certificationGrade, setCertificationGrade] = useState('');
+  const [certificationMonth, setCertificationMonth] = useState('');
+  const [certificationYear, setCertificationYear] = useState('2026');
   const [address, setAddress] = useState('');
   const [latitudeInput, setLatitudeInput] = useState('');
   const [longitudeInput, setLongitudeInput] = useState('');
   const [companyName, setCompanyName] = useState('');
 
-  const [deleteTarget, setDeleteTarget] = useState<BaliRegencyRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WilayahRecord | null>(null);
 
   useEffect(() => {
     try {
@@ -206,12 +280,12 @@ export default function AdminDashboardPage() {
     const { data, error } = await supabase
       .from('bali_regency_data')
       .select('*')
-      .order('vessel_count', { ascending: false });
+      .order('updated_at', { ascending: false });
 
     if (error) {
       setErrorMsg(error.message);
     } else {
-      setRows(data || []);
+      setRows((data as WilayahRecord[]) || []);
     }
     setLoading(false);
   }, []);
@@ -219,6 +293,70 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     fetchRows();
   }, [fetchRows]);
+
+  const yearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const startYear = 2010;
+    const setYears = new Set<string>();
+
+    for (let y = currentYear; y >= startYear; y--) {
+      setYears.add(String(y));
+    }
+
+    for (const r of rows) {
+      const yr = getCertificationYear(r);
+      if (yr) setYears.add(yr);
+    }
+
+    return Array.from(setYears).sort((a, b) => Number(b) - Number(a));
+  }, [rows]);
+
+  const effectiveYearFilter =
+    filterYear === '__custom__' ? customYearInput.trim() : filterYear;
+
+  const hasActiveCardFilter =
+    (effectiveYearFilter !== '' && effectiveYearFilter !== 'all') ||
+    filterMonth !== 'all' ||
+    filterCertType !== 'all' ||
+    filterRegencyKey !== 'all';
+
+  const handleResetCardFilters = () => {
+    setFilterYear('all');
+    setCustomYearInput('');
+    setFilterMonth('all');
+    setFilterCertType('all');
+    setFilterRegencyKey('all');
+    setExpandedRegionKey(null);
+    setSelectedId(null);
+  };
+
+  const cardFilteredRows = useMemo(() => {
+    return rows.filter((r) => {
+      if (
+        effectiveYearFilter &&
+        effectiveYearFilter !== 'all' &&
+        getCertificationYear(r) !== effectiveYearFilter
+      ) {
+        return false;
+      }
+      if (
+        filterMonth !== 'all' &&
+        getCertificationMonth(r).toLowerCase() !== filterMonth.toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        filterCertType !== 'all' &&
+        getCertificationType(r).toLowerCase() !== filterCertType.toLowerCase()
+      ) {
+        return false;
+      }
+      if (filterRegencyKey !== 'all' && getRegionKey(r.regency_name) !== filterRegencyKey) {
+        return false;
+      }
+      return true;
+    });
+  }, [rows, effectiveYearFilter, filterMonth, filterCertType, filterRegencyKey]);
 
   const handleLogoutAdmin = () => {
     try {
@@ -284,71 +422,37 @@ export default function AdminDashboardPage() {
 
   const wasDragged = () => movedDistanceRef.current > 5;
 
-  const grandTotal = useMemo(
-    () => rows.reduce((sum, r) => sum + (Number(r.vessel_count) || 0), 0),
-    [rows]
-  );
+  const grandTotal = useMemo(() => cardFilteredRows.length, [cardFilteredRows]);
 
   const countByKey = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const r of rows) {
+    for (const r of cardFilteredRows) {
       const key = getRegionKey(r.regency_name);
-      map[key] = (map[key] || 0) + (Number(r.vessel_count) || 0);
+      map[key] = (map[key] || 0) + 1;
     }
     return map;
-  }, [rows]);
+  }, [cardFilteredRows]);
 
-  const regencySummaryList = useMemo(() => {
-    const totalsByRegency: Record<
-      string,
-      { key: string; label: string; count: number; firstRowId: string | null }
-    > = {};
-
-    for (const reg of BALI_REGENCIES) {
-      const key = getRegionKey(reg);
-      totalsByRegency[key] = {
-        key,
-        label: reg,
-        count: 0,
-        firstRowId: null,
-      };
+  const activeRegions = useMemo(() => {
+    const activeKeys = new Set<string>();
+    for (const r of cardFilteredRows) {
+      activeKeys.add(getRegionKey(r.regency_name));
     }
-
-    for (const r of rows) {
-      const key = getRegionKey(r.regency_name);
-      const existing = totalsByRegency[key];
-      const val = Number(r.vessel_count) || 0;
-      if (existing) {
-        existing.count += val;
-        if (!existing.firstRowId) existing.firstRowId = r.id;
-      } else {
-        totalsByRegency[key] = {
-          key,
-          label: r.regency_name,
-          count: val,
-          firstRowId: r.id,
-        };
-      }
-    }
-
-    return Object.values(totalsByRegency).sort((a, b) => b.count - a.count);
-  }, [rows]);
-
-  const activeRegions = useMemo(
-    () => regencySummaryList.filter((item) => item.count > 0).length,
-    [regencySummaryList]
-  );
+    return activeKeys.size;
+  }, [cardFilteredRows]);
 
   const groupedEntries = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
-    const filteredRows = rows.filter((r) => {
-      const key = getRegionKey(r.regency_name);
-      if (filterRegencyKey !== 'all' && key !== filterRegencyKey) return false;
+    const filteredRows = cardFilteredRows.filter((r) => {
       if (!query) return true;
       const haystack = [
         r.notes || '',
         r.regency_name || '',
+        getCertificationType(r),
+        getCommodityScope(r),
+        getCertificationGrade(r),
+        getCertificationPeriod(r),
         r.address || '',
         r.latitude !== null && r.latitude !== undefined ? String(r.latitude) : '',
         r.longitude !== null && r.longitude !== undefined ? String(r.longitude) : '',
@@ -363,8 +467,8 @@ export default function AdminDashboardPage() {
       {
         key: string;
         regencyName: string;
-        totalVessels: number;
-        items: BaliRegencyRow[];
+        totalEntries: number;
+        items: WilayahRecord[];
       }
     > = {};
 
@@ -374,7 +478,7 @@ export default function AdminDashboardPage() {
       groupsMap[key] = {
         key,
         regencyName: reg,
-        totalVessels: 0,
+        totalEntries: 0,
         items: [],
       };
     }
@@ -385,27 +489,38 @@ export default function AdminDashboardPage() {
         groupsMap[key] = {
           key,
           regencyName: r.regency_name,
-          totalVessels: 0,
+          totalEntries: 0,
           items: [],
         };
       }
       groupsMap[key].items.push(r);
-      groupsMap[key].totalVessels += Number(r.vessel_count) || 0;
+      groupsMap[key].totalEntries += 1;
     }
 
     return Object.values(groupsMap)
-      .filter((g) => g.items.length > 0 || (!query && filterRegencyKey === 'all'))
-      .sort((a, b) => b.totalVessels - a.totalVessels);
-  }, [rows, searchQuery, filterRegencyKey]);
+      .filter(
+        (g) =>
+          g.items.length > 0 ||
+          (!query && !hasActiveCardFilter) ||
+          (filterRegencyKey !== 'all' && g.key === filterRegencyKey)
+      )
+      .sort((a, b) => b.totalEntries - a.totalEntries);
+  }, [cardFilteredRows, searchQuery, filterRegencyKey, hasActiveCardFilter]);
 
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
     const trimmed = val.trim().toLowerCase();
     if (!trimmed) return;
-    const matchRow = rows.find((r) => {
-      const key = getRegionKey(r.regency_name);
-      if (filterRegencyKey !== 'all' && key !== filterRegencyKey) return false;
-      const haystack = [r.notes || '', r.regency_name || '', r.address || '']
+    const matchRow = cardFilteredRows.find((r) => {
+      const haystack = [
+        r.notes || '',
+        r.regency_name || '',
+        getCertificationType(r),
+        getCommodityScope(r),
+        getCertificationGrade(r),
+        getCertificationPeriod(r),
+        r.address || '',
+      ]
         .join(' ')
         .toLowerCase();
       return haystack.includes(trimmed);
@@ -473,24 +588,25 @@ export default function AdminDashboardPage() {
 
   const mapMarkers = useMemo(() => {
     const markers: Array<{
-      row: BaliRegencyRow;
+      row: WilayahRecord;
       x: number;
       y: number;
       isExactCoord: boolean;
     }> = [];
 
-    for (const r of rows) {
+    for (const r of cardFilteredRows) {
       const hasCoords =
         isValidBaliCoords(r.latitude, r.longitude) && !!geoRenderData.projectPoint;
+      const key = getRegionKey(r.regency_name);
+      const regionCount = countByKey[key] || 0;
 
-      if (!hasCoords && r.vessel_count <= 0) continue;
+      if (!hasCoords && regionCount <= 0) continue;
 
       let pos: [number, number] | null = null;
       if (hasCoords && geoRenderData.projectPoint) {
         pos = geoRenderData.projectPoint(r.longitude!, r.latitude!);
       }
       if (!pos) {
-        const key = getRegionKey(r.regency_name);
         pos = geoRenderData.centroids[key] || null;
       }
       if (!pos) continue;
@@ -504,23 +620,32 @@ export default function AdminDashboardPage() {
     }
 
     return markers;
-  }, [rows, geoRenderData]);
+  }, [cardFilteredRows, geoRenderData, countByKey]);
 
   const handleOpenAdd = () => {
     setEditId(null);
     setRegencyName('');
-    setVesselCount('0');
+    setCertificationType('');
+    setCommodityScope('');
+    setCertificationGrade('');
+    setCertificationMonth('');
+    setCertificationYear(String(new Date().getFullYear()));
     setAddress('');
     setLatitudeInput('');
     setLongitudeInput('');
     setCompanyName('');
+    setErrorMsg(null);
     setModalOpen(true);
   };
 
-  const handleOpenEdit = (row: BaliRegencyRow) => {
+  const handleOpenEdit = (row: WilayahRecord) => {
     setEditId(row.id);
     setRegencyName(normalizeRegencyOption(row.regency_name));
-    setVesselCount(String(row.vessel_count));
+    setCertificationType(getCertificationType(row));
+    setCommodityScope(getCommodityScope(row));
+    setCertificationGrade(getCertificationGrade(row));
+    setCertificationMonth(getCertificationMonth(row));
+    setCertificationYear(getCertificationYear(row) || String(new Date().getFullYear()));
     setAddress(row.address || '');
     setLatitudeInput(
       row.latitude !== null && row.latitude !== undefined ? String(row.latitude) : ''
@@ -529,6 +654,7 @@ export default function AdminDashboardPage() {
       row.longitude !== null && row.longitude !== undefined ? String(row.longitude) : ''
     );
     setCompanyName(row.notes || '');
+    setErrorMsg(null);
     setModalOpen(true);
   };
 
@@ -545,8 +671,33 @@ export default function AdminDashboardPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = regencyName.trim();
-    const cleanCount = Math.max(0, Number.parseInt(vesselCount, 10) || 0);
+    const cleanType = certificationType.trim();
+    const cleanCommodity = commodityScope.trim();
+    const cleanGrade = certificationGrade.trim();
+    const cleanMonth = certificationMonth.trim();
+    const parsedYear = Number.parseInt(certificationYear, 10);
+
     if (!cleanName) return;
+
+    if (!cleanType) {
+      setErrorMsg('Jenis Sertifikasi wajib dipilih.');
+      return;
+    }
+
+    if (!cleanCommodity) {
+      setErrorMsg('Komoditas / Ruang Lingkup wajib diisi.');
+      return;
+    }
+
+    if (!cleanGrade) {
+      setErrorMsg('Grade Sertifikasi wajib diisi secara manual.');
+      return;
+    }
+
+    if (!cleanMonth || !Number.isFinite(parsedYear) || parsedYear < 1990 || parsedYear > 2100) {
+      setErrorMsg('Bulan dan Tahun Sertifikasi wajib diisi dengan benar.');
+      return;
+    }
 
     const parsedLat = parseCoordinate(latitudeInput);
     const parsedLon = parseCoordinate(longitudeInput);
@@ -565,7 +716,11 @@ export default function AdminDashboardPage() {
 
     const payload = {
       regency_name: cleanName,
-      vessel_count: cleanCount,
+      certification_type: cleanType,
+      commodity_scope: cleanCommodity,
+      certification_grade: cleanGrade,
+      certification_month: cleanMonth,
+      certification_year: parsedYear,
       location_label: 'Provinsi Bali',
       address: address.trim() || null,
       latitude: parsedLat,
@@ -738,15 +893,148 @@ export default function AdminDashboardPage() {
                 <span>{DASHBOARD_CONFIG.provinceLabel}</span>
                 <span>•</span>
                 <span className="summary-pill-count">
-                  {grandTotal.toLocaleString('id-ID')} {DASHBOARD_CONFIG.unitLabel}
+                  {grandTotal.toLocaleString('id-ID')} data
                 </span>
                 <span>•</span>
                 <span className="summary-pill-active">{activeRegions} wilayah aktif</span>
               </div>
             </div>
 
-            <div className="content-grid">
-              <div className="map-panel" style={{ position: 'relative' }}>
+            {/* BAR FILTER: TAHUN, BULAN, JENIS SERTIFIKAT, KABUPATEN / KOTA */}
+            <div
+              style={{
+                padding: '0 1.25rem 0.95rem',
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.65rem',
+                alignItems: 'center',
+              }}
+            >
+              <select
+                aria-label="Filter Tahun"
+                value={filterYear}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setFilterYear(nextVal);
+                  if (nextVal !== '__custom__') {
+                    setCustomYearInput('');
+                  }
+                }}
+                className="form-input"
+                style={{ width: 'auto', minWidth: '130px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+              >
+                <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
+                  Semua Tahun
+                </option>
+                {yearOptions.map((yr) => (
+                  <option
+                    key={yr}
+                    value={yr}
+                    style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+                  >
+                    {yr}
+                  </option>
+                ))}
+                <option value="__custom__" style={{ backgroundColor: '#0f172a', color: '#5eead4' }}>
+                  Tahun Lainnya...
+                </option>
+              </select>
+
+              {filterYear === '__custom__' && (
+                <input
+                  type="number"
+                  min={1990}
+                  max={2100}
+                  aria-label="Ketik Tahun"
+                  value={customYearInput}
+                  onChange={(e) => setCustomYearInput(e.target.value)}
+                  placeholder="Ketik tahun (mis. 2008)"
+                  className="form-input"
+                  style={{ width: '165px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+                />
+              )}
+
+              <select
+                aria-label="Filter Bulan"
+                value={filterMonth}
+                onChange={(e) => setFilterMonth(e.target.value)}
+                className="form-input"
+                style={{ width: 'auto', minWidth: '150px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+              >
+                <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
+                  Semua Bulan
+                </option>
+                {BULAN_OPTIONS.map((bulan) => (
+                  <option
+                    key={bulan}
+                    value={bulan}
+                    style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+                  >
+                    Bulan: {bulan}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter Jenis Sertifikat"
+                value={filterCertType}
+                onChange={(e) => setFilterCertType(e.target.value)}
+                className="form-input"
+                style={{ width: 'auto', minWidth: '185px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+              >
+                <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
+                  Semua Jenis Sertifikat
+                </option>
+                {JENIS_SERTIFIKASI_OPTIONS.map((jenis) => (
+                  <option
+                    key={jenis}
+                    value={jenis}
+                    style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+                  >
+                    {jenis}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter Kabupaten / Kota"
+                value={filterRegencyKey}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setFilterRegencyKey(val);
+                  setExpandedRegionKey(val !== 'all' ? val : null);
+                }}
+                className="form-input"
+                style={{ width: 'auto', minWidth: '195px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+              >
+                <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
+                  Semua Kabupaten / Kota
+                </option>
+                {BALI_REGENCIES.map((reg) => (
+                  <option
+                    key={reg}
+                    value={getRegionKey(reg)}
+                    style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+                  >
+                    {reg}
+                  </option>
+                ))}
+              </select>
+
+              {hasActiveCardFilter && (
+                <button
+                  type="button"
+                  onClick={handleResetCardFilters}
+                  className="btn btn-secondary"
+                  style={{ padding: '0.42rem 0.75rem', fontSize: '0.76rem' }}
+                >
+                  Reset Filter
+                </button>
+              )}
+            </div>
+
+            <div style={{ padding: '0 1.25rem 1.25rem' }}>
+              <div className="map-panel" style={{ position: 'relative', width: '100%' }}>
                 {hoveredRow && (
                   <div className="map-tooltip">
                     <div className="map-tooltip-name">
@@ -757,10 +1045,26 @@ export default function AdminDashboardPage() {
                         {hoveredRow.regency_name}
                       </div>
                     )}
-                    <div className="map-tooltip-count">
-                      {hoveredRow.vessel_count.toLocaleString('id-ID')}{' '}
-                      {DASHBOARD_CONFIG.unitLabel}
-                    </div>
+                    {getCertificationType(hoveredRow) && (
+                      <div style={{ fontSize: '0.72rem', color: '#38bdf8', fontWeight: 700, marginTop: '2px' }}>
+                        Jenis: {getCertificationType(hoveredRow)}
+                      </div>
+                    )}
+                    {getCommodityScope(hoveredRow) && (
+                      <div className="map-tooltip-count">
+                        {getCommodityScope(hoveredRow)}
+                      </div>
+                    )}
+                    {getCertificationGrade(hoveredRow) && (
+                      <div style={{ fontSize: '0.72rem', color: '#5eead4', marginTop: '2px' }}>
+                        Grade: {getCertificationGrade(hoveredRow)}
+                      </div>
+                    )}
+                    {getCertificationPeriod(hoveredRow) !== '-' && (
+                      <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
+                        Sertifikasi: {getCertificationPeriod(hoveredRow)}
+                      </div>
+                    )}
                     {hoveredRow.address && (
                       <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
                         {hoveredRow.address}
@@ -778,6 +1082,8 @@ export default function AdminDashboardPage() {
                   viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
                   className="map-svg"
                   style={{
+                    width: '100%',
+                    height: 'auto',
                     cursor:
                       zoomScale > MIN_ZOOM
                         ? isDragging
@@ -804,15 +1110,20 @@ export default function AdminDashboardPage() {
                       {geoRenderData.shapes.map((shape, idx) => {
                         const val = countByKey[shape.key] ?? 0;
                         const matchRow =
-                          rows.find((r) => getRegionKey(r.regency_name) === shape.key) ||
-                          null;
+                          cardFilteredRows.find(
+                            (r) => getRegionKey(r.regency_name) === shape.key
+                          ) || null;
                         const isSelected = matchRow && selectedId === matchRow.id;
+                        const dimmedByFilter =
+                          filterRegencyKey !== 'all' && shape.key !== filterRegencyKey;
                         return (
                           <path
                             key={`${shape.key}-${idx}`}
                             d={shape.d}
                             fill={getOceanBlueShade(val)}
-                            opacity={selectedId && !isSelected ? 0.45 : 1}
+                            opacity={
+                              dimmedByFilter ? 0.22 : selectedId && !isSelected ? 0.45 : 1
+                            }
                             style={{ cursor: 'pointer', transition: 'opacity 0.15s ease' }}
                             onClick={() => {
                               if (wasDragged() || !matchRow) return;
@@ -825,7 +1136,7 @@ export default function AdminDashboardPage() {
                                 setHoveredRow({
                                   id: shape.key,
                                   regency_name: shape.label,
-                                  vessel_count: val,
+                                  vessel_count: 0,
                                   location_label: 'Provinsi Bali',
                                   notes: '',
                                   updated_at: '',
@@ -956,52 +1267,6 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
               </div>
-
-              <div className="list-panel">
-                <div className="regency-list">
-                  {loading ? (
-                    <div
-                      style={{
-                        textAlign: 'center',
-                        padding: '2rem',
-                        fontSize: '0.8rem',
-                        color: '#94a3b8',
-                      }}
-                    >
-                      Memuat data...
-                    </div>
-                  ) : (
-                    regencySummaryList.map((regItem, idx) => {
-                      const active =
-                        !!regItem.firstRowId && selectedId === regItem.firstRowId;
-                      return (
-                        <div
-                          key={regItem.label}
-                          onClick={() => {
-                            if (!regItem.firstRowId) return;
-                            setSelectedId(active ? null : regItem.firstRowId);
-                          }}
-                          className={`regency-item ${active ? 'active' : ''}`}
-                          style={{
-                            cursor: regItem.firstRowId ? 'pointer' : 'default',
-                          }}
-                        >
-                          <div className="regency-left">
-                            <span className="regency-rank">{idx + 1}</span>
-                            <span className="regency-name">{regItem.label}</span>
-                          </div>
-
-                          <div className="regency-right">
-                            <span className="regency-count">
-                              {regItem.count.toLocaleString('id-ID')}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
             </div>
           </section>
 
@@ -1013,7 +1278,7 @@ export default function AdminDashboardPage() {
               </div>
 
               <div className="summary-pill">
-                <span>{rows.length} data tersimpan</span>
+                <span>{cardFilteredRows.length} data tampil</span>
                 {selectedRow && (
                   <>
                     <span>•</span>
@@ -1041,9 +1306,9 @@ export default function AdminDashboardPage() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => handleSearchChange(e.target.value)}
-                    placeholder="Cari nama PT / alamat / koordinat..."
+                    placeholder="Cari PT, jenis, komoditas, grade, atau bulan/tahun..."
                     className="form-input"
-                    style={{ maxWidth: '260px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+                    style={{ maxWidth: '310px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
                   />
 
                   <select
@@ -1193,7 +1458,7 @@ export default function AdminDashboardPage() {
                               fontVariantNumeric: 'tabular-nums',
                             }}
                           >
-                            {group.totalVessels.toLocaleString('id-ID')} {DASHBOARD_CONFIG.unitLabel}
+                            {group.totalEntries.toLocaleString('id-ID')} data
                           </div>
                         </button>
 
@@ -1230,11 +1495,16 @@ export default function AdminDashboardPage() {
                                     >
                                       <th style={{ padding: '0.5rem 0.5rem', width: '2.5rem' }}>#</th>
                                       <th style={{ padding: '0.5rem 0.5rem' }}>Nama Tempat / PT</th>
+                                      <th style={{ padding: '0.5rem 0.5rem' }}>Jenis Sertifikasi</th>
+                                      <th style={{ padding: '0.5rem 0.5rem' }}>
+                                        Komoditas / Ruang Lingkup
+                                      </th>
+                                      <th style={{ padding: '0.5rem 0.5rem' }}>Grade Sertifikasi</th>
+                                      <th style={{ padding: '0.5rem 0.5rem' }}>
+                                        Bulan & Tahun Sertifikasi
+                                      </th>
                                       <th style={{ padding: '0.5rem 0.5rem' }}>Alamat / Lokasi</th>
                                       <th style={{ padding: '0.5rem 0.5rem' }}>Koordinat (Lat, Lon)</th>
-                                      <th style={{ padding: '0.5rem 0.5rem', textAlign: 'right' }}>
-                                        Jumlah ({DASHBOARD_CONFIG.unitLabel})
-                                      </th>
                                       <th style={{ padding: '0.5rem 0.5rem', textAlign: 'right' }}>
                                         Peta
                                       </th>
@@ -1272,6 +1542,18 @@ export default function AdminDashboardPage() {
                                           <td style={{ padding: '0.55rem 0.5rem', fontWeight: 600 }}>
                                             {item.notes || '-'}
                                           </td>
+                                          <td style={{ padding: '0.55rem 0.5rem', fontWeight: 700, color: '#38bdf8' }}>
+                                            {getCertificationType(item) || '-'}
+                                          </td>
+                                          <td style={{ padding: '0.55rem 0.5rem', fontWeight: 600 }}>
+                                            {getCommodityScope(item) || '-'}
+                                          </td>
+                                          <td style={{ padding: '0.55rem 0.5rem', color: '#5eead4' }}>
+                                            {getCertificationGrade(item) || '-'}
+                                          </td>
+                                          <td style={{ padding: '0.55rem 0.5rem', color: '#cbd5e1' }}>
+                                            {getCertificationPeriod(item)}
+                                          </td>
                                           <td style={{ padding: '0.55rem 0.5rem', color: '#cbd5e1' }}>
                                             {item.address || '-'}
                                           </td>
@@ -1286,16 +1568,6 @@ export default function AdminDashboardPage() {
                                             {hasCoord
                                               ? `${item.latitude}, ${item.longitude}`
                                               : '-'}
-                                          </td>
-                                          <td
-                                            style={{
-                                              padding: '0.55rem 0.5rem',
-                                              textAlign: 'right',
-                                              fontWeight: 700,
-                                              fontVariantNumeric: 'tabular-nums',
-                                            }}
-                                          >
-                                            {item.vessel_count.toLocaleString('id-ID')}
                                           </td>
                                           <td
                                             style={{
@@ -1421,7 +1693,7 @@ export default function AdminDashboardPage() {
                 className="modal-desc"
                 style={{ color: '#e2e8f0', lineHeight: 1.6, marginBottom: '0.25rem' }}
               >
-                Halo Admin, silakan kelola data sebaran kapal di{' '}
+                Halo Admin, silakan kelola data sebaran sertifikasi di{' '}
                 <strong>{DASHBOARD_CONFIG.provinceLabel}</strong> (tambah, edit, dan hapus data per
                 kabupaten/kota).
               </p>
@@ -1438,7 +1710,9 @@ export default function AdminDashboardPage() {
                   <h3 className="modal-title">
                     {editId ? 'Edit Data Wilayah Bali' : 'Tambah Data Wilayah Bali'}
                   </h3>
-                  <p className="modal-desc">Simpan nama perusahaan/tempat, alamat, dan koordinat</p>
+                  <p className="modal-desc">
+                    Simpan jenis sertifikasi, komoditas/ruang lingkup, grade, periode, dan koordinat
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -1485,17 +1759,89 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div>
-                  <label className="form-label">
-                    Jumlah ({DASHBOARD_CONFIG.unitLabel})
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
+                  <label className="form-label">Jenis Sertifikasi</label>
+                  <select
                     required
-                    value={vesselCount}
-                    onChange={(e) => setVesselCount(e.target.value)}
+                    value={certificationType}
+                    onChange={(e) => setCertificationType(e.target.value)}
+                    className="form-input"
+                  >
+                    <option value="" disabled style={{ backgroundColor: '#0f172a', color: '#94a3b8' }}>
+                      -- Pilih Jenis Sertifikasi --
+                    </option>
+                    {JENIS_SERTIFIKASI_OPTIONS.map((jenis) => (
+                      <option
+                        key={jenis}
+                        value={jenis}
+                        style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+                      >
+                        {jenis}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="form-label">Komoditas / Ruang Lingkup</label>
+                  <input
+                    type="text"
+                    required
+                    value={commodityScope}
+                    onChange={(e) => setCommodityScope(e.target.value)}
+                    placeholder="Contoh: Ikan Tuna / Pengolahan Hasil Perikanan"
                     className="form-input"
                   />
+                </div>
+
+                <div>
+                  <label className="form-label">Grade Sertifikasi</label>
+                  <input
+                    type="text"
+                    required
+                    value={certificationGrade}
+                    onChange={(e) => setCertificationGrade(e.target.value)}
+                    placeholder="Isi grade sertifikasi secara manual (contoh: Grade A / A1)"
+                    className="form-input"
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div>
+                    <label className="form-label">Bulan Sertifikasi</label>
+                    <select
+                      required
+                      value={certificationMonth}
+                      onChange={(e) => setCertificationMonth(e.target.value)}
+                      className="form-input"
+                    >
+                      <option value="" disabled style={{ backgroundColor: '#0f172a', color: '#94a3b8' }}>
+                        -- Pilih Bulan --
+                      </option>
+                      {BULAN_OPTIONS.map((bulan) => (
+                        <option
+                          key={bulan}
+                          value={bulan}
+                          style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
+                        >
+                          {bulan}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="form-label">Tahun Sertifikasi</label>
+                    <input
+                      type="number"
+                      min={1990}
+                      max={2100}
+                      required
+                      value={certificationYear}
+                      onChange={(e) => setCertificationYear(e.target.value)}
+                      placeholder="Contoh: 2026"
+                      className="form-input"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1572,8 +1918,11 @@ export default function AdminDashboardPage() {
                   {deleteTarget.notes
                     ? `${deleteTarget.notes} (${deleteTarget.regency_name})`
                     : deleteTarget.regency_name}
-                </strong>{' '}
-                ({deleteTarget.vessel_count.toLocaleString('id-ID')} {DASHBOARD_CONFIG.unitLabel})?
+                </strong>
+                {getCertificationType(deleteTarget)
+                  ? ` — ${getCertificationType(deleteTarget)}`
+                  : ''}
+                ?
               </p>
               <div className="modal-footer">
                 <button
