@@ -39,6 +39,18 @@ const JENIS_SERTIFIKASI_OPTIONS = [
   'SPDI',
 ];
 
+const CERT_DONUT_COLORS: Record<string, string> = {
+  CBIB: '#ec4899',
+  CPIB: '#0284c7',
+  CPPIB: '#f97316',
+  CPOIB: '#10b981',
+  CDOIB: '#8b5cf6',
+  'CPIB Kapal': '#eab308',
+  HACCP: '#ef4444',
+  SKP: '#14b8a6',
+  SPDI: '#6366f1',
+};
+
 const BULAN_OPTIONS = [
   'Januari',
   'Februari',
@@ -170,6 +182,317 @@ function getCertificationPeriod(row: WilayahRecord): string {
   return bulan || tahun || '-';
 }
 
+interface CertDonutChartProps {
+  items: WilayahRecord[];
+  scopeLabel: string;
+  activeCertType: string;
+  onSelectCertType: (certType: string) => void;
+}
+
+function CertDonutChartCard({
+  items,
+  scopeLabel,
+  activeCertType,
+  onSelectCertType,
+}: CertDonutChartProps) {
+  const chartStats = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const jenis of JENIS_SERTIFIKASI_OPTIONS) {
+      counts[jenis] = 0;
+    }
+
+    for (const row of items) {
+      const jenis = getCertificationType(row);
+      if (jenis && Object.prototype.hasOwnProperty.call(counts, jenis)) {
+        counts[jenis] += 1;
+      }
+    }
+
+    const total = Object.values(counts).reduce((acc, n) => acc + n, 0);
+    let cumulativePct = 0;
+
+    const slices = JENIS_SERTIFIKASI_OPTIONS.map((jenis) => {
+      const count = counts[jenis];
+      const pct = total > 0 ? (count / total) * 100 : 0;
+      const startPct = cumulativePct;
+      cumulativePct += pct;
+      return {
+        jenis,
+        count,
+        pct,
+        startPct,
+        color: CERT_DONUT_COLORS[jenis] || '#38bdf8',
+      };
+    });
+
+    return {
+      total,
+      slices,
+      activeSlices: slices.filter((s) => s.count > 0),
+    };
+  }, [items]);
+
+  const size = 220;
+  const strokeWidth = 44;
+  const center = size / 2;
+  const radius = center - strokeWidth / 2;
+  const circumference = 2 * Math.PI * radius;
+
+  return (
+    <div
+      style={{
+        backgroundColor: '#070b14',
+        border: '1px solid rgba(148, 163, 184, 0.18)',
+        borderRadius: '0.85rem',
+        padding: '1rem 1.1rem',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+        height: '100%',
+      }}
+    >
+      <div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: '0.5rem',
+            marginBottom: '0.75rem',
+          }}
+        >
+          <div>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: '0.92rem',
+                fontWeight: 800,
+                letterSpacing: '0.04em',
+                color: '#f8fafc',
+                textTransform: 'uppercase',
+              }}
+            >
+              Jenis Sertifikasi
+            </h3>
+            <div style={{ fontSize: '0.73rem', color: '#94a3b8', marginTop: '0.15rem' }}>
+              Wilayah: <strong style={{ color: '#38bdf8' }}>{scopeLabel}</strong>
+            </div>
+          </div>
+
+          <span
+            style={{
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              color: '#5eead4',
+              backgroundColor: 'rgba(15, 23, 42, 0.9)',
+              border: '1px solid rgba(94, 234, 212, 0.25)',
+              borderRadius: '999px',
+              padding: '0.2rem 0.55rem',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {chartStats.total} data
+          </span>
+        </div>
+
+        {chartStats.total === 0 ? (
+          <div
+            style={{
+              height: '220px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: '0.65rem',
+              border: '1px dashed rgba(148, 163, 184, 0.22)',
+              color: '#64748b',
+              fontSize: '0.78rem',
+              textAlign: 'center',
+              padding: '0 1rem',
+            }}
+          >
+            Belum ada data jenis sertifikasi untuk filter & wilayah ini.
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '0.85rem',
+            }}
+          >
+            <div
+              style={{
+                position: 'relative',
+                width: `${size}px`,
+                height: `${size}px`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <svg
+                width={size}
+                height={size}
+                viewBox={`0 0 ${size} ${size}`}
+                style={{ overflow: 'visible' }}
+              >
+                <g transform={`rotate(-90 ${center} ${center})`}>
+                  {chartStats.activeSlices.map((slice) => {
+                    const dashLength = (slice.pct / 100) * circumference;
+                    const dashOffset = -((slice.startPct / 100) * circumference);
+                    const isSelected = activeCertType === slice.jenis;
+                    const isDimmed =
+                      activeCertType !== 'all' && activeCertType !== slice.jenis;
+
+                    return (
+                      <circle
+                        key={slice.jenis}
+                        r={radius}
+                        cx={center}
+                        cy={center}
+                        fill="transparent"
+                        stroke={slice.color}
+                        strokeWidth={isSelected ? strokeWidth + 5 : strokeWidth}
+                        strokeDasharray={`${dashLength} ${circumference}`}
+                        strokeDashoffset={dashOffset}
+                        opacity={isDimmed ? 0.35 : 1}
+                        style={{
+                          cursor: 'pointer',
+                          transition: 'opacity 0.2s ease, stroke-width 0.2s ease',
+                        }}
+                        onClick={() => onSelectCertType(slice.jenis)}
+                      />
+                    );
+                  })}
+                </g>
+
+                {chartStats.activeSlices.map((slice) => {
+                  if (slice.pct < 6) return null;
+                  const midPct = slice.startPct + slice.pct / 2;
+                  const angleRad = ((midPct / 100) * 360 - 90) * (Math.PI / 180);
+                  const lx = center + radius * Math.cos(angleRad);
+                  const ly = center + radius * Math.sin(angleRad);
+
+                  return (
+                    <text
+                      key={`pct-${slice.jenis}`}
+                      x={lx}
+                      y={ly}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="#070b14"
+                      fontSize="11"
+                      fontWeight="800"
+                      style={{ pointerEvents: 'none', userSelect: 'none' }}
+                    >
+                      {slice.pct.toFixed(1).replace('.', ',')}%
+                    </text>
+                  );
+                })}
+              </svg>
+
+              <div
+                style={{
+                  position: 'absolute',
+                  pointerEvents: 'none',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                }}
+              >
+                <span style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc' }}>
+                  {chartStats.total}
+                </span>
+                <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Sertifikat</span>
+              </div>
+            </div>
+
+            <div
+              style={{
+                width: '100%',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: '0.4rem',
+              }}
+            >
+              {chartStats.slices.map((slice) => {
+                const isSelected = activeCertType === slice.jenis;
+                return (
+                  <button
+                    key={slice.jenis}
+                    type="button"
+                    onClick={() => onSelectCertType(slice.jenis)}
+                    title={`${slice.jenis}: ${slice.count} data (${slice.pct.toFixed(1)}%)`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.3rem',
+                      padding: '0.32rem 0.45rem',
+                      borderRadius: '0.45rem',
+                      border: isSelected
+                        ? `1px solid ${slice.color}`
+                        : '1px solid rgba(148, 163, 184, 0.14)',
+                      backgroundColor: isSelected
+                        ? 'rgba(30, 41, 59, 0.95)'
+                        : 'rgba(15, 23, 42, 0.75)',
+                      color: '#f8fafc',
+                      cursor: 'pointer',
+                      fontSize: '0.69rem',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.32rem',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: '0.55rem',
+                          height: '0.55rem',
+                          borderRadius: '999px',
+                          backgroundColor: slice.color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span
+                        style={{
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {slice.jenis}
+                      </span>
+                    </span>
+                    <span
+                      style={{
+                        color: slice.count > 0 ? '#e2e8f0' : '#64748b',
+                        fontWeight: 700,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {slice.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function UserDashboardPage() {
   const router = useRouter();
 
@@ -254,7 +577,8 @@ export default function UserDashboardPage() {
     setSelectedId(null);
   };
 
-  const cardFilteredRows = useMemo(() => {
+  // Data sesuai Tahun, Bulan, dan Jenis Sertifikat (sebelum dikunci ke 1 Kabupaten/Kota)
+  const periodAndTypeFilteredRows = useMemo(() => {
     return rows.filter((r) => {
       if (
         effectiveYearFilter &&
@@ -275,12 +599,34 @@ export default function UserDashboardPage() {
       ) {
         return false;
       }
+      return true;
+    });
+  }, [rows, effectiveYearFilter, filterMonth, filterCertType]);
+
+  // Data akhir setelah filter Kabupaten / Kota aktif
+  const cardFilteredRows = useMemo(() => {
+    return periodAndTypeFilteredRows.filter((r) => {
       if (filterRegencyKey !== 'all' && getRegionKey(r.regency_name) !== filterRegencyKey) {
         return false;
       }
       return true;
     });
-  }, [rows, effectiveYearFilter, filterMonth, filterCertType, filterRegencyKey]);
+  }, [periodAndTypeFilteredRows, filterRegencyKey]);
+
+  // Data untuk Donut Chart: jika Kabupaten/Kota dipilih, pakai data wilayah tersebut; jika "all", pakai keseluruhan Provinsi Bali
+  const donutSourceRows = useMemo(() => {
+    return filterRegencyKey === 'all' ? periodAndTypeFilteredRows : cardFilteredRows;
+  }, [filterRegencyKey, periodAndTypeFilteredRows, cardFilteredRows]);
+
+  const donutScopeLabel = useMemo(() => {
+    if (filterRegencyKey === 'all') return 'Seluruh Provinsi Bali';
+    const found = BALI_REGENCIES.find((reg) => getRegionKey(reg) === filterRegencyKey);
+    return found || filterRegencyKey;
+  }, [filterRegencyKey]);
+
+  const handleToggleCertFromDonut = (certType: string) => {
+    setFilterCertType((prev) => (prev === certType ? 'all' : certType));
+  };
 
   const handleZoomIn = () => {
     setZoomScale((prev) => Math.min(MAX_ZOOM, Number((prev + ZOOM_STEP).toFixed(2))));
@@ -559,7 +905,10 @@ export default function UserDashboardPage() {
           <nav className="sidebar-nav">
             <button
               type="button"
-              onClick={() => setSidebarOpen(false)}
+              onClick={() => {
+                setSidebarOpen(false);
+                router.push('/user/dashboard');
+              }}
               className="sidebar-item sidebar-item-active"
             >
               <svg
@@ -764,7 +1113,16 @@ export default function UserDashboardPage() {
               )}
             </div>
 
-            <div style={{ padding: '0 1.25rem 1.25rem' }}>
+            {/* GRID PETA + GRAFIK DONUT JENIS SERTIFIKASI */}
+            <div
+              style={{
+                padding: '0 1.25rem 1.25rem',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
+                gap: '1rem',
+                alignItems: 'stretch',
+              }}
+            >
               <div className="map-panel" style={{ position: 'relative', width: '100%' }}>
                 {hoveredRow && (
                   <div className="map-tooltip">
@@ -857,8 +1215,14 @@ export default function UserDashboardPage() {
                             }
                             style={{ cursor: 'pointer', transition: 'opacity 0.15s ease' }}
                             onClick={() => {
-                              if (wasDragged() || !matchRow) return;
-                              setSelectedId(selectedId === matchRow.id ? null : matchRow.id);
+                              if (wasDragged()) return;
+                              const nextRegKey =
+                                filterRegencyKey === shape.key ? 'all' : shape.key;
+                              setFilterRegencyKey(nextRegKey);
+                              setExpandedRegionKey(nextRegKey !== 'all' ? nextRegKey : null);
+                              if (matchRow) {
+                                setSelectedId(selectedId === matchRow.id ? null : matchRow.id);
+                              }
                             }}
                             onMouseEnter={() => {
                               if (matchRow) {
@@ -998,6 +1362,13 @@ export default function UserDashboardPage() {
                   </div>
                 </div>
               </div>
+
+              <CertDonutChartCard
+                items={donutSourceRows}
+                scopeLabel={donutScopeLabel}
+                activeCertType={filterCertType}
+                onSelectCertType={handleToggleCertFromDonut}
+              />
             </div>
           </section>
 
