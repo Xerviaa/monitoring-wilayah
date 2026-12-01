@@ -54,9 +54,6 @@ const BULAN_OPTIONS = [
   'Desember',
 ];
 
-const ADMIN_STORAGE_KEY = 'bali_scpb_admin_session';
-const ADMIN_WELCOME_KEY = 'bali_scpb_admin_welcome';
-
 const SVG_WIDTH = 960;
 const SVG_HEIGHT = 360;
 const MIN_ZOOM = 1;
@@ -96,12 +93,6 @@ function getRegionKey(name: string): string {
   return lower.replace(/[^a-z0-9]+/g, '-');
 }
 
-function normalizeRegencyOption(raw: string): string {
-  const key = getRegionKey(raw);
-  const found = BALI_REGENCIES.find((opt) => getRegionKey(opt) === key);
-  return found || '';
-}
-
 function extractFeatureLabel(props?: Record<string, unknown>): string {
   if (!props) return 'Wilayah Bali';
   const candidates = [
@@ -125,13 +116,6 @@ function getOceanBlueShade(count: number): string {
   if (count >= 4) return '#0ea5e9';
   if (count > 0) return '#38bdf8';
   return '#24334a';
-}
-
-function parseCoordinate(raw: string): number | null {
-  const trimmed = raw.trim().replace(',', '.');
-  if (!trimmed) return null;
-  const num = Number(trimmed);
-  return Number.isFinite(num) ? num : null;
 }
 
 function isValidBaliCoords(
@@ -186,19 +170,14 @@ function getCertificationPeriod(row: WilayahRecord): string {
   return bulan || tahun || '-';
 }
 
-export default function AdminDashboardPage() {
+export default function UserDashboardPage() {
   const router = useRouter();
 
   const [rows, setRows] = useState<WilayahRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sessionChecked, setSessionChecked] = useState(false);
-  const [isAuthorized, setIsAuthorized] = useState(false);
-  const [welcomeModalOpen, setWelcomeModalOpen] = useState(false);
-
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredRow, setHoveredRow] = useState<WilayahRecord | null>(null);
 
@@ -218,61 +197,6 @@ export default function AdminDashboardPage() {
   const [isDragging, setIsDragging] = useState(false);
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
   const movedDistanceRef = useRef(0);
-
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editId, setEditId] = useState<string | null>(null);
-  const [regencyName, setRegencyName] = useState('');
-  const [certificationType, setCertificationType] = useState('');
-  const [commodityScope, setCommodityScope] = useState('');
-  const [certificationGrade, setCertificationGrade] = useState('');
-  const [certificationMonth, setCertificationMonth] = useState('');
-  const [certificationYear, setCertificationYear] = useState('2026');
-  const [address, setAddress] = useState('');
-  const [latitudeInput, setLatitudeInput] = useState('');
-  const [longitudeInput, setLongitudeInput] = useState('');
-  const [companyName, setCompanyName] = useState('');
-
-  const [deleteTarget, setDeleteTarget] = useState<WilayahRecord | null>(null);
-
-  useEffect(() => {
-    try {
-      const active = window.sessionStorage.getItem(ADMIN_STORAGE_KEY) === 'true';
-      setIsAuthorized(active);
-      if (!active) {
-        router.replace('/user/dashboard');
-        return;
-      }
-      if (window.sessionStorage.getItem(ADMIN_WELCOME_KEY) === 'true') {
-        window.sessionStorage.removeItem(ADMIN_WELCOME_KEY);
-        setWelcomeModalOpen(true);
-      }
-    } catch {
-      router.replace('/user/dashboard');
-    } finally {
-      setSessionChecked(true);
-    }
-  }, [router]);
-
-  useEffect(() => {
-    if (!welcomeModalOpen) return;
-    const timer = window.setTimeout(() => {
-      setWelcomeModalOpen(false);
-    }, 3500);
-    return () => window.clearTimeout(timer);
-  }, [welcomeModalOpen]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setWelcomeModalOpen(false);
-        setModalOpen(false);
-        setDeleteTarget(null);
-        setSidebarOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -357,20 +281,6 @@ export default function AdminDashboardPage() {
       return true;
     });
   }, [rows, effectiveYearFilter, filterMonth, filterCertType, filterRegencyKey]);
-
-  const handleLogoutAdmin = () => {
-    try {
-      window.sessionStorage.removeItem(ADMIN_STORAGE_KEY);
-      window.sessionStorage.removeItem(ADMIN_WELCOME_KEY);
-    } catch {
-      // Abaikan jika browser memblokir storage
-    }
-    setIsAuthorized(false);
-    setWelcomeModalOpen(false);
-    setModalOpen(false);
-    setDeleteTarget(null);
-    router.push('/user/dashboard');
-  };
 
   const handleZoomIn = () => {
     setZoomScale((prev) => Math.min(MAX_ZOOM, Number((prev + ZOOM_STEP).toFixed(2))));
@@ -622,155 +532,6 @@ export default function AdminDashboardPage() {
     return markers;
   }, [cardFilteredRows, geoRenderData, countByKey]);
 
-  const handleOpenAdd = () => {
-    setEditId(null);
-    setRegencyName('');
-    setCertificationType('');
-    setCommodityScope('');
-    setCertificationGrade('');
-    setCertificationMonth('');
-    setCertificationYear(String(new Date().getFullYear()));
-    setAddress('');
-    setLatitudeInput('');
-    setLongitudeInput('');
-    setCompanyName('');
-    setErrorMsg(null);
-    setModalOpen(true);
-  };
-
-  const handleOpenEdit = (row: WilayahRecord) => {
-    setEditId(row.id);
-    setRegencyName(normalizeRegencyOption(row.regency_name));
-    setCertificationType(getCertificationType(row));
-    setCommodityScope(getCommodityScope(row));
-    setCertificationGrade(getCertificationGrade(row));
-    setCertificationMonth(getCertificationMonth(row));
-    setCertificationYear(getCertificationYear(row) || String(new Date().getFullYear()));
-    setAddress(row.address || '');
-    setLatitudeInput(
-      row.latitude !== null && row.latitude !== undefined ? String(row.latitude) : ''
-    );
-    setLongitudeInput(
-      row.longitude !== null && row.longitude !== undefined ? String(row.longitude) : ''
-    );
-    setCompanyName(row.notes || '');
-    setErrorMsg(null);
-    setModalOpen(true);
-  };
-
-  const handleLatitudeChange = (val: string) => {
-    const pairMatch = val.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
-    if (pairMatch) {
-      setLatitudeInput(pairMatch[1]);
-      setLongitudeInput(pairMatch[2]);
-      return;
-    }
-    setLatitudeInput(val);
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanName = regencyName.trim();
-    const cleanType = certificationType.trim();
-    const cleanCommodity = commodityScope.trim();
-    const cleanGrade = certificationGrade.trim();
-    const cleanMonth = certificationMonth.trim();
-    const parsedYear = Number.parseInt(certificationYear, 10);
-
-    if (!cleanName) return;
-
-    if (!cleanType) {
-      setErrorMsg('Jenis Sertifikasi wajib dipilih.');
-      return;
-    }
-
-    if (!cleanCommodity) {
-      setErrorMsg('Komoditas / Ruang Lingkup wajib diisi.');
-      return;
-    }
-
-    if (!cleanGrade) {
-      setErrorMsg('Grade Sertifikasi wajib diisi secara manual.');
-      return;
-    }
-
-    if (!cleanMonth || !Number.isFinite(parsedYear) || parsedYear < 1990 || parsedYear > 2100) {
-      setErrorMsg('Bulan dan Tahun Sertifikasi wajib diisi dengan benar.');
-      return;
-    }
-
-    const parsedLat = parseCoordinate(latitudeInput);
-    const parsedLon = parseCoordinate(longitudeInput);
-
-    if (latitudeInput.trim() && parsedLat === null) {
-      setErrorMsg('Format Latitude tidak valid. Contoh: -8.6500');
-      return;
-    }
-    if (longitudeInput.trim() && parsedLon === null) {
-      setErrorMsg('Format Longitude tidak valid. Contoh: 115.2167');
-      return;
-    }
-
-    setSaving(true);
-    setErrorMsg(null);
-
-    const payload = {
-      regency_name: cleanName,
-      certification_type: cleanType,
-      commodity_scope: cleanCommodity,
-      certification_grade: cleanGrade,
-      certification_month: cleanMonth,
-      certification_year: parsedYear,
-      location_label: 'Provinsi Bali',
-      address: address.trim() || null,
-      latitude: parsedLat,
-      longitude: parsedLon,
-      notes: companyName.trim(),
-      updated_at: new Date().toISOString(),
-    };
-
-    const res = editId
-      ? await supabase.from('bali_regency_data').update(payload).eq('id', editId)
-      : await supabase.from('bali_regency_data').insert(payload);
-
-    setSaving(false);
-
-    if (res.error) {
-      setErrorMsg(res.error.message);
-      return;
-    }
-
-    setExpandedRegionKey(getRegionKey(cleanName));
-    setModalOpen(false);
-    await fetchRows();
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    setSaving(true);
-    setErrorMsg(null);
-
-    const { error } = await supabase
-      .from('bali_regency_data')
-      .delete()
-      .eq('id', deleteTarget.id);
-
-    setSaving(false);
-
-    if (error) {
-      setErrorMsg(error.message);
-      return;
-    }
-
-    if (selectedId === deleteTarget.id) setSelectedId(null);
-    setDeleteTarget(null);
-    await fetchRows();
-  };
-
-  if (!sessionChecked || !isAuthorized) {
-    return null;
-  }
-
   const selectedRow = rows.find((r) => r.id === selectedId) || null;
   const svgTransform = `translate(${SVG_WIDTH / 2 + panOffset.x}, ${
     SVG_HEIGHT / 2 + panOffset.y
@@ -786,7 +547,7 @@ export default function AdminDashboardPage() {
         />
       )}
 
-      {/* SIDEBAR ADMIN */}
+      {/* SIDEBAR USER */}
       <aside className={`app-sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-brand">
           <div className="sidebar-brand-title">Sistem Monitoring Wilayah</div>
@@ -794,14 +555,11 @@ export default function AdminDashboardPage() {
         </div>
 
         <div>
-          <div className="sidebar-section-label">MENU ADMIN</div>
+          <div className="sidebar-section-label">MENU</div>
           <nav className="sidebar-nav">
             <button
               type="button"
-              onClick={() => {
-                setSidebarOpen(false);
-                router.push('/admin/dashboard');
-              }}
+              onClick={() => setSidebarOpen(false)}
               className="sidebar-item sidebar-item-active"
             >
               <svg
@@ -817,13 +575,13 @@ export default function AdminDashboardPage() {
                 <rect x="14" y="3" width="7" height="8" rx="1.5" />
                 <rect x="14" y="15" width="7" height="6" rx="1.5" />
               </svg>
-              <span>Dashboard Admin</span>
+              <span>Dashboard</span>
             </button>
           </nav>
         </div>
       </aside>
 
-      {/* MAIN CONTENT ADMIN */}
+      {/* MAIN CONTENT USER */}
       <main className="dash-page">
         <div className="dash-container">
           <div className="dash-header">
@@ -840,41 +598,14 @@ export default function AdminDashboardPage() {
               <div>
                 <div className="dash-title-row">
                   <h1 className="dash-title">{DASHBOARD_CONFIG.appTitle}</h1>
-                  <span className="role-badge role-badge-admin">
-                    Halaman Admin • Kelola Data
+                  <span className="role-badge">
+                    Halaman User • Lihat Data
                   </span>
                 </div>
                 <p className="dash-subtitle">
-                  Fokus {DASHBOARD_CONFIG.provinceLabel} • Mode admin aktif: bisa tambah, edit, dan hapus data
+                  Fokus {DASHBOARD_CONFIG.provinceLabel} • Mode user: hanya melihat data
                 </p>
               </div>
-            </div>
-
-            <div className="dash-actions">
-              {selectedId && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(null)}
-                  className="btn btn-secondary"
-                >
-                  Reset Pilihan
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleOpenAdd}
-                className="btn btn-primary"
-              >
-                + Tambah Data
-              </button>
-              <button
-                type="button"
-                onClick={handleLogoutAdmin}
-                className="btn btn-secondary"
-              >
-                Keluar Admin
-              </button>
             </div>
           </div>
 
@@ -900,7 +631,7 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {/* BAR FILTER: TAHUN, BULAN, JENIS SERTIFIKAT, KABUPATEN / KOTA */}
+            {/* BAR FILTER */}
             <div
               style={{
                 padding: '0 1.25rem 0.95rem',
@@ -1274,7 +1005,7 @@ export default function AdminDashboardPage() {
             <div className="card-header">
               <div className="card-title-wrap">
                 <div className="card-icon">📋</div>
-                <h2 className="card-title">Kelola Data Lokasi & Perusahaan per Wilayah</h2>
+                <h2 className="card-title">Data Lokasi & Perusahaan per Wilayah</h2>
               </div>
 
               <div className="summary-pill">
@@ -1508,9 +1239,6 @@ export default function AdminDashboardPage() {
                                       <th style={{ padding: '0.5rem 0.5rem', textAlign: 'right' }}>
                                         Peta
                                       </th>
-                                      <th style={{ padding: '0.5rem 0.5rem', textAlign: 'right' }}>
-                                        Aksi
-                                      </th>
                                     </tr>
                                   </thead>
                                   <tbody>
@@ -1594,35 +1322,6 @@ export default function AdminDashboardPage() {
                                               <span style={{ color: '#64748b' }}>-</span>
                                             )}
                                           </td>
-                                          <td
-                                            style={{
-                                              padding: '0.55rem 0.5rem',
-                                              textAlign: 'right',
-                                            }}
-                                            onClick={(e) => e.stopPropagation()}
-                                          >
-                                            <div
-                                              style={{
-                                                display: 'inline-flex',
-                                                gap: '0.3rem',
-                                              }}
-                                            >
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenEdit(item)}
-                                                className="btn-mini btn-mini-edit"
-                                              >
-                                                Edit
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => setDeleteTarget(item)}
-                                                className="btn-mini btn-mini-delete"
-                                              >
-                                                Hapus
-                                              </button>
-                                            </div>
-                                          </td>
                                         </tr>
                                       );
                                     })}
@@ -1665,285 +1364,6 @@ export default function AdminDashboardPage() {
             </div>
           </section>
         </div>
-
-        {/* POP-UP SAMBUTAN DI HALAMAN ADMIN (TANPA TOMBOL TAMBAHAN) */}
-        {welcomeModalOpen && (
-          <div onClick={() => setWelcomeModalOpen(false)} className="modal-backdrop">
-            <div onClick={(e) => e.stopPropagation()} className="modal-card">
-              <div className="modal-header">
-                <div className="modal-header-left">
-                  <div className="modal-icon">👋</div>
-                  <div>
-                    <h3 className="modal-title">Selamat Datang, Admin!</h3>
-                    <p className="modal-desc">
-                      Autentikasi PIN berhasil • {DASHBOARD_CONFIG.appTitle}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setWelcomeModalOpen(false)}
-                  className="modal-close"
-                >
-                  ×
-                </button>
-              </div>
-
-              <p
-                className="modal-desc"
-                style={{ color: '#e2e8f0', lineHeight: 1.6, marginBottom: '0.25rem' }}
-              >
-                Halo Admin, silakan kelola data sebaran sertifikasi di{' '}
-                <strong>{DASHBOARD_CONFIG.provinceLabel}</strong> (tambah, edit, dan hapus data per
-                kabupaten/kota).
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* POP-UP TAMBAH / EDIT DATA */}
-        {modalOpen && (
-          <div className="modal-backdrop">
-            <div className="modal-card modal-card-wide">
-              <div className="modal-header">
-                <div>
-                  <h3 className="modal-title">
-                    {editId ? 'Edit Data Wilayah Bali' : 'Tambah Data Wilayah Bali'}
-                  </h3>
-                  <p className="modal-desc">
-                    Simpan jenis sertifikasi, komoditas/ruang lingkup, grade, periode, dan koordinat
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="modal-close"
-                >
-                  ×
-                </button>
-              </div>
-
-              <form onSubmit={handleSave} className="form-stack">
-                <div>
-                  <label className="form-label">Nama Tempat / Perusahaan / PT</label>
-                  <input
-                    type="text"
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="Contoh: PT. Samudera Bali / Pelabuhan Benoa"
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Kabupaten / Kota</label>
-                  <select
-                    required
-                    value={regencyName}
-                    onChange={(e) => setRegencyName(e.target.value)}
-                    className="form-input"
-                  >
-                    <option value="" disabled style={{ backgroundColor: '#0f172a', color: '#94a3b8' }}>
-                      -- Pilih Kabupaten / Kota --
-                    </option>
-                    {BALI_REGENCIES.map((reg) => (
-                      <option
-                        key={reg}
-                        value={reg}
-                        style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
-                      >
-                        {reg}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="form-label">Jenis Sertifikasi</label>
-                  <select
-                    required
-                    value={certificationType}
-                    onChange={(e) => setCertificationType(e.target.value)}
-                    className="form-input"
-                  >
-                    <option value="" disabled style={{ backgroundColor: '#0f172a', color: '#94a3b8' }}>
-                      -- Pilih Jenis Sertifikasi --
-                    </option>
-                    {JENIS_SERTIFIKASI_OPTIONS.map((jenis) => (
-                      <option
-                        key={jenis}
-                        value={jenis}
-                        style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
-                      >
-                        {jenis}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="form-label">Komoditas / Ruang Lingkup</label>
-                  <input
-                    type="text"
-                    required
-                    value={commodityScope}
-                    onChange={(e) => setCommodityScope(e.target.value)}
-                    placeholder="Contoh: Ikan Tuna / Pengolahan Hasil Perikanan"
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Grade Sertifikasi</label>
-                  <input
-                    type="text"
-                    required
-                    value={certificationGrade}
-                    onChange={(e) => setCertificationGrade(e.target.value)}
-                    placeholder="Isi grade sertifikasi secara manual (contoh: Grade A / A1)"
-                    className="form-input"
-                  />
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  <div>
-                    <label className="form-label">Bulan Sertifikasi</label>
-                    <select
-                      required
-                      value={certificationMonth}
-                      onChange={(e) => setCertificationMonth(e.target.value)}
-                      className="form-input"
-                    >
-                      <option value="" disabled style={{ backgroundColor: '#0f172a', color: '#94a3b8' }}>
-                        -- Pilih Bulan --
-                      </option>
-                      {BULAN_OPTIONS.map((bulan) => (
-                        <option
-                          key={bulan}
-                          value={bulan}
-                          style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}
-                        >
-                          {bulan}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="form-label">Tahun Sertifikasi</label>
-                    <input
-                      type="number"
-                      min={1990}
-                      max={2100}
-                      required
-                      value={certificationYear}
-                      onChange={(e) => setCertificationYear(e.target.value)}
-                      placeholder="Contoh: 2026"
-                      className="form-input"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="form-label">Alamat / Lokasi Pelabuhan</label>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Contoh: Jl. Raya Pelabuhan Benoa, Denpasar Selatan"
-                    className="form-input"
-                  />
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  <div>
-                    <label className="form-label">Latitude (Lintang)</label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={latitudeInput}
-                      onChange={(e) => handleLatitudeChange(e.target.value)}
-                      placeholder="Contoh: -8.7467"
-                      className="form-input"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="form-label">Longitude (Bujur)</label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={longitudeInput}
-                      onChange={(e) => setLongitudeInput(e.target.value)}
-                      placeholder="Contoh: 115.2167"
-                      className="form-input"
-                    />
-                  </div>
-                </div>
-
-                <div className="modal-footer">
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen(false)}
-                    className="btn btn-secondary"
-                  >
-                    Batal
-                  </button>
-                  <button type="submit" disabled={saving} className="btn btn-primary">
-                    {saving ? 'Menyimpan...' : 'Simpan'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* POP-UP HAPUS DATA */}
-        {deleteTarget && (
-          <div onClick={() => setDeleteTarget(null)} className="modal-backdrop">
-            <div onClick={(e) => e.stopPropagation()} className="modal-card">
-              <div className="modal-header">
-                <h3 className="modal-title">Hapus Data?</h3>
-                <button
-                  type="button"
-                  onClick={() => setDeleteTarget(null)}
-                  className="modal-close"
-                >
-                  ×
-                </button>
-              </div>
-              <p className="modal-desc" style={{ color: '#e2e8f0', lineHeight: 1.5 }}>
-                Hapus data{' '}
-                <strong>
-                  {deleteTarget.notes
-                    ? `${deleteTarget.notes} (${deleteTarget.regency_name})`
-                    : deleteTarget.regency_name}
-                </strong>
-                {getCertificationType(deleteTarget)
-                  ? ` — ${getCertificationType(deleteTarget)}`
-                  : ''}
-                ?
-              </p>
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setDeleteTarget(null)}
-                  className="btn btn-secondary"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleConfirmDelete}
-                  className="btn btn-danger"
-                >
-                  {saving ? 'Menghapus...' : 'Hapus'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </main>
     </div>
   );
