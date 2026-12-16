@@ -10,7 +10,6 @@ import '@/app/dashboard.css';
 const DASHBOARD_CONFIG = {
   appTitle: 'Sebaran Sertifikasi',
   provinceLabel: 'Provinsi Bali',
-  pointLegendLabel: 'Titik lokasi / pelabuhan',
   lowLabel: 'sedikit',
   highLabel: 'banyak data',
 };
@@ -87,12 +86,24 @@ interface GeoCollectionData {
   features?: GeoFeatureItem[];
 }
 
+type ExpiryStatus = 'green' | 'yellow' | 'red';
+
+interface ExpiryInfo {
+  status: ExpiryStatus;
+  daysLeft: number | null;
+  color: string;
+  blinkClass: string;
+  label: string;
+}
+
 type WilayahRecord = BaliRegencyRow & {
   certification_type?: string | null;
   commodity_scope?: string | null;
   certification_grade?: string | null;
   certification_month?: string | null;
   certification_year?: number | string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
 };
 
 function getRegionKey(name: string): string {
@@ -184,6 +195,80 @@ function getCertificationPeriod(row: WilayahRecord): string {
   const tahun = getCertificationYear(row);
   if (bulan && tahun) return `${bulan} ${tahun}`;
   return bulan || tahun || '-';
+}
+
+function formatDateId(dateStr: string | null | undefined): string {
+  if (!dateStr) return '-';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function getExpiryInfo(validUntilStr: string | null | undefined): ExpiryInfo {
+  if (!validUntilStr) {
+    return {
+      status: 'green',
+      daysLeft: null,
+      color: '#10b981',
+      blinkClass: '',
+      label: 'Masa aktif > 3 bulan',
+    };
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const exp = new Date(validUntilStr);
+  if (Number.isNaN(exp.getTime())) {
+    return {
+      status: 'green',
+      daysLeft: null,
+      color: '#10b981',
+      blinkClass: '',
+      label: 'Masa aktif > 3 bulan',
+    };
+  }
+  exp.setHours(0, 0, 0, 0);
+
+  const daysLeft = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+  // Merah: sisa <= 1 bulan (<= 30 hari / sudah habis)
+  if (daysLeft <= 30) {
+    return {
+      status: 'red',
+      daysLeft,
+      color: '#ef4444',
+      blinkClass: 'bali-marker-blink-red',
+      label:
+        daysLeft < 0
+          ? `Habis ${Math.abs(daysLeft)} hari lalu (Merah)`
+          : `Sisa ${daysLeft} hari / ≤ 1 bulan (Merah)`,
+    };
+  }
+
+  // Kuning: sisa ~2 bulan (31 - 90 hari)
+  if (daysLeft <= 90) {
+    return {
+      status: 'yellow',
+      daysLeft,
+      color: '#facc15',
+      blinkClass: 'bali-marker-blink-yellow',
+      label: `Sisa ${daysLeft} hari / ≤ 2 bulan (Kuning)`,
+    };
+  }
+
+  // Hijau: lebih dari 3 bulan (> 90 hari)
+  return {
+    status: 'green',
+    daysLeft,
+    color: '#10b981',
+    blinkClass: '',
+    label: `Sisa ${daysLeft} hari / > 3 bulan (Hijau)`,
+  };
 }
 
 interface CertDonutChartProps {
@@ -743,6 +828,7 @@ export default function UserDashboardPage() {
 
     const filteredRows = cardFilteredRows.filter((r) => {
       if (!query) return true;
+      const expiryLabel = getExpiryInfo(r.valid_until).label;
       const haystack = [
         r.notes || '',
         r.regency_name || '',
@@ -750,6 +836,9 @@ export default function UserDashboardPage() {
         getCommodityScope(r),
         getCertificationGrade(r),
         getCertificationPeriod(r),
+        formatDateId(r.valid_from),
+        formatDateId(r.valid_until),
+        expiryLabel,
         r.address || '',
         r.latitude !== null && r.latitude !== undefined ? String(r.latitude) : '',
         r.longitude !== null && r.longitude !== undefined ? String(r.longitude) : '',
@@ -889,6 +978,7 @@ export default function UserDashboardPage() {
       x: number;
       y: number;
       isExactCoord: boolean;
+      expiry: ExpiryInfo;
     }> = [];
 
     for (const r of cardFilteredRows) {
@@ -908,16 +998,24 @@ export default function UserDashboardPage() {
       }
       if (!pos) continue;
 
+      const rawExpiry = getExpiryInfo(r.valid_until);
+      // Kedip hanya aktif jika kabupaten/kota terkait sedang diklik/difilter
+      const isRegionFocused = filterRegencyKey !== 'all' && key === filterRegencyKey;
+
       markers.push({
         row: r,
         x: pos[0],
         y: pos[1],
         isExactCoord: hasCoords,
+        expiry: {
+          ...rawExpiry,
+          blinkClass: isRegionFocused ? rawExpiry.blinkClass : '',
+        },
       });
     }
 
     return markers;
-  }, [cardFilteredRows, geoRenderData, countByKey]);
+  }, [cardFilteredRows, geoRenderData, countByKey, filterRegencyKey]);
 
   const selectedRow = rows.find((r) => r.id === selectedId) || null;
   const svgTransform = `translate(${SVG_WIDTH / 2 + panOffset.x}, ${
@@ -1184,48 +1282,53 @@ export default function UserDashboardPage() {
                   onSelectCertType={handleToggleCertFromDonut}
                 />
 
-                {hoveredRow && (
-                  <div className="map-tooltip">
-                    <div className="map-tooltip-name">
-                      {hoveredRow.notes ? hoveredRow.notes : hoveredRow.regency_name}
+                {hoveredRow && (() => {
+                  const hoverExpiry = getExpiryInfo(hoveredRow.valid_until);
+                  return (
+                    <div className="map-tooltip">
+                      <div className="map-tooltip-name">
+                        {hoveredRow.notes ? hoveredRow.notes : hoveredRow.regency_name}
+                      </div>
+                      {hoveredRow.notes && (
+                        <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                          {hoveredRow.regency_name}
+                        </div>
+                      )}
+                      {getCertificationType(hoveredRow) && (
+                        <div style={{ fontSize: '0.72rem', color: '#38bdf8', fontWeight: 700, marginTop: '2px' }}>
+                          Jenis: {getCertificationType(hoveredRow)}
+                        </div>
+                      )}
+                      {getCommodityScope(hoveredRow) && (
+                        <div className="map-tooltip-count">
+                          {getCommodityScope(hoveredRow)}
+                        </div>
+                      )}
+                      {getCertificationGrade(hoveredRow) && (
+                        <div style={{ fontSize: '0.72rem', color: '#5eead4', marginTop: '2px' }}>
+                          Grade: {getCertificationGrade(hoveredRow)}
+                        </div>
+                      )}
+                      <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
+                        Masa Berlaku: {formatDateId(hoveredRow.valid_from)} s.d.{' '}
+                        {formatDateId(hoveredRow.valid_until)}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: hoverExpiry.color, fontWeight: 700, marginTop: '2px' }}>
+                        Status: {hoverExpiry.label}
+                      </div>
+                      {hoveredRow.address && (
+                        <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
+                          {hoveredRow.address}
+                        </div>
+                      )}
+                      {isValidBaliCoords(hoveredRow.latitude, hoveredRow.longitude) && (
+                        <div style={{ fontSize: '0.7rem', color: '#5eead4', marginTop: '2px' }}>
+                          {hoveredRow.latitude}, {hoveredRow.longitude}
+                        </div>
+                      )}
                     </div>
-                    {hoveredRow.notes && (
-                      <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                        {hoveredRow.regency_name}
-                      </div>
-                    )}
-                    {getCertificationType(hoveredRow) && (
-                      <div style={{ fontSize: '0.72rem', color: '#38bdf8', fontWeight: 700, marginTop: '2px' }}>
-                        Jenis: {getCertificationType(hoveredRow)}
-                      </div>
-                    )}
-                    {getCommodityScope(hoveredRow) && (
-                      <div className="map-tooltip-count">
-                        {getCommodityScope(hoveredRow)}
-                      </div>
-                    )}
-                    {getCertificationGrade(hoveredRow) && (
-                      <div style={{ fontSize: '0.72rem', color: '#5eead4', marginTop: '2px' }}>
-                        Grade: {getCertificationGrade(hoveredRow)}
-                      </div>
-                    )}
-                    {getCertificationPeriod(hoveredRow) !== '-' && (
-                      <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
-                        Sertifikasi: {getCertificationPeriod(hoveredRow)}
-                      </div>
-                    )}
-                    {hoveredRow.address && (
-                      <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
-                        {hoveredRow.address}
-                      </div>
-                    )}
-                    {isValidBaliCoords(hoveredRow.latitude, hoveredRow.longitude) && (
-                      <div style={{ fontSize: '0.7rem', color: '#5eead4', marginTop: '2px' }}>
-                        {hoveredRow.latitude}, {hoveredRow.longitude}
-                      </div>
-                    )}
-                  </div>
-                )}
+                  );
+                })()}
 
                 <svg
                   viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
@@ -1304,9 +1407,9 @@ export default function UserDashboardPage() {
                       })}
                     </g>
 
-                    {mapMarkers.map(({ row: r, x, y, isExactCoord }) => {
+                    {mapMarkers.map(({ row: r, x, y, isExactCoord, expiry }) => {
                       const active = selectedId === r.id;
-                      const baseRadius = active ? 8 : isExactCoord ? 6 : 5.5;
+                      const baseRadius = active ? 7.2 : isExactCoord ? 5.2 : 4.8;
                       const markerRadius = Math.max(1.2, baseRadius / detailShrinkFactor);
                       return (
                         <g
@@ -1322,9 +1425,10 @@ export default function UserDashboardPage() {
                         >
                           <circle
                             r={markerRadius}
-                            fill="#2dd4bf"
-                            stroke="#0e1522"
-                            strokeWidth={Math.max(0.35, 1.8 / detailShrinkFactor)}
+                            fill={expiry.color}
+                            stroke={active ? '#ffffff' : '#0e1522'}
+                            strokeWidth={Math.max(0.35, (active ? 1.6 : 1.15) / detailShrinkFactor)}
+                            className={expiry.blinkClass || undefined}
                           />
                         </g>
                       );
@@ -1416,9 +1520,31 @@ export default function UserDashboardPage() {
                     <span>{DASHBOARD_CONFIG.highLabel}</span>
                   </div>
 
-                  <div className="legend-scale">
-                    <span className="legend-dot" />
-                    <span>{DASHBOARD_CONFIG.pointLegendLabel}</span>
+                  <div className="legend-scale" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                      <span
+                        className="legend-dot"
+                        style={{ backgroundColor: '#10b981' }}
+                      />
+                      <span>&gt; 3 bulan</span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                      <span
+                        className="legend-dot"
+                        style={{ backgroundColor: '#facc15' }}
+                      />
+                      <span>Sisa 2 bulan</span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                      <span
+                        className="legend-dot"
+                        style={{ backgroundColor: '#ef4444' }}
+                      />
+                      <span>Sisa 1 bulan</span>
+                    </span>
+                    <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                      • Klik kabupaten/kota untuk kedip fokus
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1461,7 +1587,7 @@ export default function UserDashboardPage() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => handleSearchChange(e.target.value)}
-                    placeholder="Cari PT, jenis, komoditas, grade, atau bulan/tahun..."
+                    placeholder="Cari PT, jenis, komoditas, grade, masa aktif..."
                     className="form-input"
                     style={{ maxWidth: '310px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
                   />
@@ -1655,9 +1781,7 @@ export default function UserDashboardPage() {
                                         Komoditas / Ruang Lingkup
                                       </th>
                                       <th style={{ padding: '0.5rem 0.5rem' }}>Grade Sertifikasi</th>
-                                      <th style={{ padding: '0.5rem 0.5rem' }}>
-                                        Bulan & Tahun Sertifikasi
-                                      </th>
+                                      <th style={{ padding: '0.5rem 0.5rem' }}>Masa Aktif</th>
                                       <th style={{ padding: '0.5rem 0.5rem' }}>Alamat / Lokasi</th>
                                       <th style={{ padding: '0.5rem 0.5rem' }}>Koordinat (Lat, Lon)</th>
                                       <th style={{ padding: '0.5rem 0.5rem', textAlign: 'right' }}>
@@ -1673,6 +1797,7 @@ export default function UserDashboardPage() {
                                         item.longitude
                                       );
                                       const mapsUrl = buildGoogleMapsUrl(item);
+                                      const itemExpiry = getExpiryInfo(item.valid_until);
                                       return (
                                         <tr
                                           key={item.id}
@@ -1704,7 +1829,12 @@ export default function UserDashboardPage() {
                                             {getCertificationGrade(item) || '-'}
                                           </td>
                                           <td style={{ padding: '0.55rem 0.5rem', color: '#cbd5e1' }}>
-                                            {getCertificationPeriod(item)}
+                                            <div>
+                                              {formatDateId(item.valid_from)} – {formatDateId(item.valid_until)}
+                                            </div>
+                                            <div style={{ fontSize: '0.69rem', fontWeight: 700, color: itemExpiry.color }}>
+                                              {itemExpiry.label}
+                                            </div>
                                           </td>
                                           <td style={{ padding: '0.55rem 0.5rem', color: '#cbd5e1' }}>
                                             {item.address || '-'}
